@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">闻声相应</string>
+    <string name="home_title">闻声相应-by 狗子</string>
+    <string name="home_subtitle">让所有的耳机都拥有弹窗</string>
+</resources>

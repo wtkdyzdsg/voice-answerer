@@ -1,0 +1,20 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#2A7EF5</item>
+    </style>
+    <style name="SettingsDialogTheme" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:colorAccent">#2A7EF5</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/SettingsDialogMotion</item>
+    </style>
+    <style name="SettingsDialogMotion">
+        <item name="android:windowEnterAnimation">@anim/settings_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/settings_dialog_exit</item>
+    </style>
+    <style name="PopupWindowTheme" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>
