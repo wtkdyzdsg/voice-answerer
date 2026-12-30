@@ -18,22 +18,24 @@ public final class HeadsetConnectionReceiver extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         if (!BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction())) return;
-        BluetoothDevice device = Build.VERSION.SDK_INT >= 33
-                ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class)
-                : intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+        BluetoothDevice device = HeadsetBattery.deviceFrom(intent);
         if (device == null) return;
         try {
             DeviceProfiles.Profile profile = new DeviceProfiles(context).remember(device);
             int mode = profile.popupMode();
             if (mode == DeviceProfiles.NEVER || !Settings.canDrawOverlays(context)
                     || (mode == DeviceProfiles.AUTO && !isAudioDevice(device))) return;
+            int transport = Build.VERSION.SDK_INT >= 33
+                    ? intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO)
+                    : BluetoothDevice.TRANSPORT_AUTO;
+            if (PopupOverlay.offerBatteryLink(device, transport)) return;
             long now = SystemClock.elapsedRealtime();
             String address = device.getAddress();
             if (address.equals(lastAddress) && now - lastEvent < 1500) return;
             lastAddress = address;
             lastEvent = now;
             Log.i("AeroPopup", "Bluetooth connection matched popup settings");
-            PopupOverlay.show(context, profile);
+            PopupOverlay.show(context, profile, device, transport);
         } catch (SecurityException exception) {
             Log.w("AeroPopup", "Bluetooth permission unavailable", exception);
         }

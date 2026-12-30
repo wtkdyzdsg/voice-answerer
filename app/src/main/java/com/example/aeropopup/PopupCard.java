@@ -10,9 +10,9 @@ import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -22,6 +22,7 @@ final class PopupCard extends LinearLayout {
     private final SharedPreferences prefs;
     private final DeviceProfiles.Profile profile;
     private final ImageView artwork;
+    private final BatteryPanel batteryPanel;
     private boolean backdropBlur;
 
     PopupCard(Context context, SharedPreferences prefs, DeviceProfiles.Profile profile,
@@ -51,7 +52,20 @@ final class PopupCard extends LinearLayout {
         image.bottomMargin = dp(5);
         FrameLayout imageArea = new FrameLayout(context);
         imageArea.addView(artwork, new FrameLayout.LayoutParams(-1, -1));
-        addView(imageArea, image);
+        if (prefs.getBoolean(MainActivity.SHOW_BATTERY, false)) {
+            LinearLayout middle = new LinearLayout(context);
+            middle.setGravity(Gravity.CENTER_VERTICAL);
+            middle.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            middle.addView(imageArea, new LayoutParams(0, -1, 1));
+            batteryPanel = new BatteryPanel(context);
+            LayoutParams panel = new LayoutParams(-2, -2);
+            panel.leftMargin = dp(8);
+            middle.addView(batteryPanel, panel);
+            addView(middle, image);
+        } else {
+            batteryPanel = null;
+            addView(imageArea, image);
+        }
         updateArtwork();
 
         LinearLayout buttons = new LinearLayout(context);
@@ -62,6 +76,14 @@ final class PopupCard extends LinearLayout {
                 new LayoutParams(0, -2, 1));
         addView(buttons, new LayoutParams(-1, -2));
         updateSurface();
+    }
+
+    void setBatteryLevels(int left, int right, int overall) {
+        if (batteryPanel != null) batteryPanel.setLevels(left, right, overall);
+    }
+
+    void showBatteryExample() {
+        setBatteryLevels(100, 75, -1);
     }
 
     void updateArtwork() {
@@ -99,24 +121,11 @@ final class PopupCard extends LinearLayout {
     }
 
     private Drawable loadArtwork() {
-        String source = profile.image();
-        if (source != null) {
-            try {
-                ImageDecoder.Source input = ImageDecoder.createSource(
-                        getContext().getContentResolver(), Uri.parse(source));
-                return ImageDecoder.decodeDrawable(input, (decoder, info, ignored) -> {
-                    int width = info.getSize().getWidth();
-                    int height = info.getSize().getHeight();
-                    int longest = Math.max(width, height);
-                    if (longest > 640) {
-                        float ratio = 640f / longest;
-                        decoder.setTargetSize(Math.max(1, Math.round(width * ratio)),
-                                Math.max(1, Math.round(height * ratio)));
-                    }
-                });
-            } catch (java.io.IOException | RuntimeException ignored) {
-                // A deleted or unreadable image falls back to the bundled artwork.
-            }
+        try {
+            ImageDecoder.Source source = profile.imageSource();
+            if (source != null) return ArtworkImages.decode(source);
+        } catch (java.io.IOException | RuntimeException ignored) {
+            // An unreadable image falls back to the bundled artwork.
         }
         return getContext().getDrawable(R.drawable.earbuds_default);
     }

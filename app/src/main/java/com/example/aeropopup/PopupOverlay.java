@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Dialog;
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -44,6 +45,7 @@ final class PopupOverlay {
     private final int blurRadius;
     private final Runnable timeout = () -> close(null);
     private Consumer<Boolean> blurListener;
+    private HeadsetBattery battery;
     private ValueAnimator animator;
     private boolean blurEnabled;
     private boolean closing;
@@ -51,7 +53,7 @@ final class PopupOverlay {
     private float progress;
     private int appliedBlurRadius;
 
-    private PopupOverlay(Context context, DeviceProfiles.Profile profile) {
+    private PopupOverlay(Context context, DeviceProfiles.Profile profile, BluetoothDevice device, int transport) {
         app = context.getApplicationContext();
         Context surfaceContext = windowContext(app);
         manager = surfaceContext.getSystemService(WindowManager.class);
@@ -114,20 +116,36 @@ final class PopupOverlay {
         animateTo(1f, 310, null);
         int seconds = prefs.getInt(MainActivity.DURATION, MainActivity.DEFAULT_DURATION);
         if (seconds > 0) MAIN.postDelayed(timeout, seconds * 1000L);
+        if (device == null) {
+            card.showBatteryExample();
+        } else if (prefs.getBoolean(MainActivity.SHOW_BATTERY, false)) {
+            battery = new HeadsetBattery(app, device, card::setBatteryLevels);
+            battery.onConnected(transport);
+        }
         Log.i("AeroPopup", "Popup shown");
     }
 
     static boolean show(Context context, DeviceProfiles.Profile profile) {
+        return show(context, profile, null, BluetoothDevice.TRANSPORT_AUTO);
+    }
+
+    static boolean show(Context context, DeviceProfiles.Profile profile, BluetoothDevice device, int transport) {
         if (!Settings.canDrawOverlays(context)) return false;
         if (current != null) current.remove(null);
         try {
-            current = new PopupOverlay(context, profile);
+            current = new PopupOverlay(context, profile, device, transport);
             return true;
         } catch (WindowManager.BadTokenException | WindowManager.InvalidDisplayException
                 | SecurityException exception) {
             Log.w("AeroPopup", "Overlay was not permitted", exception);
             return false;
         }
+    }
+
+    static boolean offerBatteryLink(BluetoothDevice device, int transport) {
+        if (current == null || current.battery == null || !current.battery.matches(device)) return false;
+        if (!current.closing) current.battery.onConnected(transport);
+        return true;
     }
 
     private void render(float fraction) {
@@ -198,6 +216,7 @@ final class PopupOverlay {
         detached = true;
         MAIN.removeCallbacks(timeout);
         stopAnimation();
+        if (battery != null) battery.close();
         if (Build.VERSION.SDK_INT >= 31 && blurListener != null) {
             manager.removeCrossWindowBlurEnabledListener(blurListener);
         }

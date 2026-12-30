@@ -26,6 +26,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.animation.PathInterpolator;
 import android.widget.*;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -35,6 +36,7 @@ public class MainActivity extends Activity {
     static final String PREF = "aero", NAME = "name", IMAGE = "image", MUSIC = "music";
     static final String STYLE = "style", WIDTH = "width", HEIGHT = "height", CORNER = "corner";
     static final String X = "x", Y_DP = "yDp", DURATION = "duration";
+    static final String SHOW_BATTERY = "showBattery";
     static final int DEFAULT_DURATION = 6;
     static final int BLUE = 0xff2a7ef5, INK = 0xff1c1f24, MUTED = 0xff777d86, PAGE = 0xfff6f7f9;
     private static final String[] MODES = {"自动识别音频设备", "连接时弹出", "关闭弹窗"};
@@ -55,6 +57,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         profiles = new DeviceProfiles(this);
+        profiles.migrateImages();
         prefs = profiles.defaults;
         if (prefs.getInt(STYLE, 0) == 2) prefs.edit().putInt(STYLE, 1).apply();
         if (state != null) {
@@ -184,6 +187,7 @@ public class MainActivity extends Activity {
             render();
         });
         row("音乐应用", MusicApps.label(this, prefs.getString(MUSIC, null)), this::pickMusic);
+        batterySwitch();
 
         section("外观与位置");
         addChoice("材质风格", new String[]{"无模糊", "高级材质"},
@@ -277,6 +281,7 @@ public class MainActivity extends Activity {
         previewBackdrop.setBackground(backdrop);
         stage.addView(previewBackdrop, new FrameLayout.LayoutParams(-1, -1));
         preview = new PopupCard(this, prefs, profile, null, null);
+        preview.showBatteryExample();
         FrameLayout.LayoutParams card = new FrameLayout.LayoutParams(-1, dp(184), Gravity.CENTER);
         card.setMargins(dp(12), dp(12), dp(12), dp(12));
         stage.addView(preview, card);
@@ -325,9 +330,8 @@ public class MainActivity extends Activity {
     }
 
     private String imageLabel(DeviceProfiles.Profile profile) {
-        if (profile.address != null && !profile.settings.contains(IMAGE)) return "使用默认图片";
-        String image = profile.image();
-        return image == null || image.isEmpty() ? "内置耳机图" : "自定义图片";
+        if (profile.address != null && !profile.hasImageOverride()) return "使用默认图片";
+        return profile.imageSource() == null ? "内置耳机图" : "自定义图片";
     }
 
     private void selectArtwork(DeviceProfiles.Profile profile) {
@@ -340,9 +344,7 @@ public class MainActivity extends Activity {
                         .addCategory(Intent.CATEGORY_OPENABLE);
                 startActivityForResult(pick, IMAGE_REQUEST);
             } else {
-                if (isDefault || item == 2) profile.settings.edit().remove(IMAGE).apply();
-                else profile.settings.edit().putString(IMAGE, "").apply();
-                refresh();
+                updateImage(profile, null, item == 2);
             }
         });
     }
@@ -352,13 +354,31 @@ public class MainActivity extends Activity {
         if (request != IMAGE_REQUEST || result != RESULT_OK || data == null || editedProfile == null) return;
         Uri uri = data.getData();
         if (uri == null) return;
-        try {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            editedProfile.settings.edit().putString(IMAGE, uri.toString()).apply();
-            refresh();
-        } catch (SecurityException exception) {
-            Toast.makeText(this, "此文件来源不支持长期读取，请从其他位置选择图片", Toast.LENGTH_LONG).show();
-        }
+        Toast.makeText(this, "正在保存图片…", Toast.LENGTH_SHORT).show();
+        updateImage(editedProfile, uri, false);
+    }
+
+    private void updateImage(DeviceProfiles.Profile profile, Uri source, boolean inheritDefault) {
+        DeviceProfiles.IMAGE_WORKER.execute(() -> {
+            try {
+                if (source == null) profile.resetImage(inheritDefault);
+                else profile.saveImage(source);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    refresh();
+                    if (source != null) {
+                        Toast.makeText(this, "图片已保存到应用", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (IOException | RuntimeException exception) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    String message = source == null ? "无法清除图片，请重试"
+                            : "无法保存图片，请重新选择或检查存储空间";
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                });
+            }
+        });
     }
 
     private void numeric(String title, SharedPreferences settings, String key, int def, int min, int max,
@@ -635,6 +655,31 @@ public class MainActivity extends Activity {
         column.addView(text(title, 15, INK));
         if (detail != null) column.addView(text(detail, 12, MUTED), spaced(4));
         row.addView(text("›", 24, MUTED));
+        root.addView(row, spaced(7));
+    }
+
+    private void batterySwitch() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(15), dp(12), dp(14), dp(12));
+        row.setBackground(shape(Color.WHITE, 16));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        row.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
+        column.addView(text("显示耳机电量", 15, INK));
+        TextView detail = text("在图片右侧显示，预览使用示例电量", 12, MUTED);
+        column.addView(detail, spaced(4));
+
+        Switch toggle = new Switch(this);
+        toggle.setContentDescription("显示耳机电量");
+        toggle.setMinHeight(dp(48));
+        toggle.setChecked(prefs.getBoolean(SHOW_BATTERY, false));
+        row.addView(toggle);
+        row.setOnClickListener(view -> toggle.performClick());
+        toggle.setOnCheckedChangeListener((button, enabled) -> {
+            prefs.edit().putBoolean(SHOW_BATTERY, enabled).apply();
+            refresh();
+        });
         root.addView(row, spaced(7));
     }
 

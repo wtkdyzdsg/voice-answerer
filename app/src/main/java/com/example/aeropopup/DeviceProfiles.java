@@ -5,22 +5,30 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
 import android.text.TextUtils;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 final class DeviceProfiles {
     static final String IMAGE_SCALE = "imageScale", IMAGE_X = "imageX", IMAGE_Y = "imageY";
     static final String POPUP = "popup";
     static final int AUTO = 0, ALWAYS = 1, NEVER = 2;
+    static final ExecutorService IMAGE_WORKER = Executors.newSingleThreadExecutor();
 
     final SharedPreferences defaults;
     private final Context context;
     private final SharedPreferences devices;
 
     DeviceProfiles(Context context) {
-        this.context = context;
+        this.context = context.getApplicationContext();
         defaults = context.getSharedPreferences(MainActivity.PREF, Context.MODE_PRIVATE);
         devices = context.getSharedPreferences("devices", Context.MODE_PRIVATE);
     }
@@ -55,6 +63,15 @@ final class DeviceProfiles {
         return profiles;
     }
 
+    void migrateImages() {
+        IMAGE_WORKER.execute(() -> {
+            defaults().migrateImage();
+            for (String address : devices.getAll().keySet()) {
+                profile(address, devices.getString(address, address)).migrateImage();
+            }
+        });
+    }
+
     private Profile profile(String address, String name) {
         return new Profile(context.getSharedPreferences("device_" + address, Context.MODE_PRIVATE),
                 address, name);
@@ -77,8 +94,46 @@ final class DeviceProfiles {
             return TextUtils.isEmpty(name) ? "我的耳机" : name;
         }
 
-        String image() {
-            return settings.getString(MainActivity.IMAGE, defaults.getString(MainActivity.IMAGE, null));
+        boolean hasImageOverride() {
+            return imageFile().isFile() || settings.contains(MainActivity.IMAGE);
+        }
+
+        ImageDecoder.Source imageSource() {
+            File file = imageFile();
+            if (file.isFile()) return ImageDecoder.createSource(file);
+            String legacy = settings.getString(MainActivity.IMAGE, null);
+            if (legacy == null && address != null) return defaults().imageSource();
+            return TextUtils.isEmpty(legacy) ? null : ImageDecoder.createSource(
+                    context.getContentResolver(), Uri.parse(legacy));
+        }
+
+        void saveImage(Uri source) throws IOException {
+            ArtworkImages.copy(context, source, imageFile());
+            settings.edit().remove(MainActivity.IMAGE).apply();
+        }
+
+        void resetImage(boolean inheritDefault) throws IOException {
+            Files.deleteIfExists(imageFile().toPath());
+            SharedPreferences.Editor editor = settings.edit();
+            if (inheritDefault || address == null) editor.remove(MainActivity.IMAGE);
+            else editor.putString(MainActivity.IMAGE, "");
+            editor.apply();
+        }
+
+        private void migrateImage() {
+            String legacy = settings.getString(MainActivity.IMAGE, null);
+            if (TextUtils.isEmpty(legacy)) return;
+            try {
+                if (!imageFile().isFile()) saveImage(Uri.parse(legacy));
+                else settings.edit().remove(MainActivity.IMAGE).apply();
+            } catch (IOException | RuntimeException ignored) {
+                // Keep the legacy selection so a temporarily unavailable image can be retried.
+            }
+        }
+
+        private File imageFile() {
+            String filename = address == null ? "default" : "device-" + Uri.encode(address);
+            return new File(new File(context.getFilesDir(), "earbud-images"), filename);
         }
 
         int artwork(String key, int fallback) {
